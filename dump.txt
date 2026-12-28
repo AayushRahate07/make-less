@@ -1,0 +1,794 @@
+# LECTURE 2: THE SPELLED-OUT INTRO TO LANGUAGE MODELING
+**Andrej Karpathy | Zero to Hero | Makemore Part 1**
+
+## 1. Introduction to Language Modelling
+
+- A language model learns the probability distribution of sequences of characters or tokens.
+- Its objective is to predict the next token based on the preceding context.
+- It learns statistical patterns from a training dataset and uses them to generate new sequences.
+
+The joint probability of a sequence can be factorised using the chain rule:
+
+\[
+P(x_1,\ldots,x_T)=\prod_{t=1}^{T}P(x_t\mid x_1,\ldots,x_{t-1})
+\]
+
+**Key idea:** Language modelling is fundamentally a next-token prediction problem.
+
+## 2. Character-Level Language Modelling
+
+- Instead of treating an entire word as one token, every character is treated as an individual token.
+- The model predicts one character at a time.
+- Example: `pune` becomes `p`, `u`, `n`, `e`.
+
+**Advantages:**
+- Small vocabulary.
+- Can generate previously unseen words.
+- Does not require a predefined dictionary of complete words.
+
+**Limitations:**
+- Sequences are longer.
+- Requires more prediction steps to generate a complete word.
+- Character-level models need to learn meaningful character combinations from data.
+
+Character-level modelling is a modelling choice, not a requirement of language models.
+
+## 3. Dataset Preparation and Inspection
+
+A dataset consists of individual words or names, with each word treated as an independent training example.
+
+Dataset inspection includes:
+- Total number of words.
+- Unique characters.
+- Minimum and maximum word length.
+- Average word length.
+- Duplicate and invalid entries.
+
+**Important Python operations:**
+
+- `read().splitlines()` reads individual entries.
+- `set()` extracts unique characters.
+- `sorted()` creates a consistent character ordering.
+- `dict.fromkeys()` removes duplicates while preserving their original order.
+
+Data quality matters because the model learns patterns from the dataset, including its errors and biases.
+
+## 4. Vocabulary and Character Encoding
+
+- A vocabulary is the collection of unique tokens recognised by the model.
+- Each character is assigned a unique integer ID.
+- Two mappings are maintained:
+
+  - `stoi`: string to integer.
+  - `itos`: integer to string.
+
+A special token `.` is introduced to represent the beginning and end of a word.
+
+Example:
+
+```text
+Word: pune
+
+.  p  u  n  e  .
+0  16 20 14 5  0
+```
+
+- Encoding converts characters into numerical representations.
+- Decoding converts numerical IDs back into characters.
+
+**Why numerical encoding?**
+
+Neural networks operate on numerical tensors, so categorical characters must be represented numerically before being processed.
+
+## 5. Special Start and End Tokens
+
+The special token `.` marks both the beginning and end of a word.
+
+For `pune`:
+
+```text
+. → p → u → n → e → .
+```
+
+Its functions:
+
+1. Identifies the beginning of a sequence.
+2. Allows the model to learn which characters commonly start words.
+3. Allows the model to learn when a word should terminate.
+4. Provides a stopping condition during generation.
+
+Using the same token for both boundaries allows the model to learn both starting and ending transitions.
+
+Without an end token, generation would require an externally imposed stopping condition.
+
+## 6. Bigram Language Model
+
+- A bigram model predicts the next character using only the immediately preceding character.
+- It assumes that the current character is sufficient context for predicting the next character.
+
+The general autoregressive factorisation is approximated by:
+
+\[
+P(x_t\mid x_1,\ldots,x_{t-1})
+\approx P(x_t\mid x_{t-1})
+\]
+
+This is a **first-order Markov assumption**.
+
+Example:
+
+```text
+. → p
+p → u
+u → n
+n → e
+e → .
+```
+
+For a word containing \(N\) characters, adding start and end tokens produces \(N+1\) training pairs.
+
+### Limitation of the bigram model
+
+It only considers the immediately preceding character.
+
+For example, the probability of generating `a` after `r` is identical regardless of whether the preceding sequence was `kar`, `bar` or `mar`.
+
+It cannot distinguish different preceding contexts that end in the same character.
+
+## 7. Bigram Count Matrix
+
+A two-dimensional matrix stores the frequency of character transitions.
+
+- Rows represent the current character.
+- Columns represent the next character.
+- Each cell stores the number of observed transitions.
+
+\[
+N_{ij}=\operatorname{Count}(i\rightarrow j)
+\]
+
+Example:
+
+| Current | Next | Count |
+|---|---|---:|
+| p | u | 12 |
+| p | a | 4 |
+| p | e | 2 |
+
+- Matrix dimensions: \(V\times V\).
+- \(V\) represents vocabulary size, including the special token.
+- The matrix is constructed by counting adjacent character pairs.
+
+**Important properties:**
+- The matrix is generally asymmetric: \(N_{ij}\neq N_{ji}\).
+- Each row represents outgoing transitions from a particular character.
+- The matrix is a direct representation of observed character-transition frequencies.
+
+## 8. Conditional Probability Estimation
+
+Raw transition counts are converted into probabilities by normalising each row.
+
+The probability of character \(j\) following character \(i\) is:
+
+\[
+P(j\mid i)=\frac{N_{ij}}{\sum_k N_{ik}}
+\]
+
+Important points:
+
+- Each count is divided by the sum of its corresponding row.
+- Every row represents a conditional probability distribution.
+- Every row must sum to 1.
+
+\[
+\sum_jP(j\mid i)=1
+\]
+
+This converts the frequency matrix into a transition probability matrix.
+
+## 9. Additive / Laplace Smoothing
+
+An unseen transition has a count of zero.
+
+Without smoothing:
+
+\[
+N_{ij}=0\Rightarrow P(j\mid i)=0
+\]
+
+This becomes problematic when evaluating an unseen transition because:
+
+\[
+\log(0)=-\infty
+\]
+
+Additive smoothing solves this by adding a constant \(\alpha\) to every count.
+
+\[
+P(j\mid i)=
+\frac{N_{ij}+\alpha}
+{\sum_k(N_{ik}+\alpha)}
+\]
+
+- When \(\alpha=1\), it is called add-one or Laplace smoothing.
+- It prevents zero probabilities.
+- It allows unseen transitions to receive a small non-zero probability.
+
+**Important nuance:** Smoothing changes the estimated probability distribution, not the observed dataset. It does not create actual evidence for an unseen transition.
+
+Excessive smoothing can make the distribution unnecessarily uniform.
+
+## 10. Sampling and Text Generation
+
+Generation begins with the special start token `.`.
+
+Steps:
+
+1. Start with the special token.
+2. Retrieve its probability distribution from the probability matrix.
+3. Sample the next character.
+4. Make the sampled character the new current character.
+5. Repeat until the end token is sampled.
+
+PyTorch implementation:
+
+```python
+# Sample one character ID from the probability distribution.
+next_id = torch.multinomial(
+    P[current_id],
+    num_samples=1
+).item()
+```
+
+`torch.multinomial()` randomly samples according to the supplied probability distribution.
+
+### Sampling vs Greedy Decoding
+
+**Sampling:**
+
+\[
+x_{t+1}\sim P(\cdot\mid x_t)
+\]
+
+Randomly selects a character according to its probability.
+
+**Greedy decoding:**
+
+\[
+x_{t+1}=\arg\max_jP(j\mid x_t)
+\]
+
+Always selects the most probable character.
+
+- Sampling provides diversity.
+- Greedy decoding is deterministic for a fixed model and context.
+- Greedy generation can repeatedly produce the same sequence or repetitive patterns.
+
+## 11. Likelihood
+
+Likelihood measures how probable the observed data is under a particular model.
+
+For a sequence, its likelihood is the product of the conditional probabilities of its transitions.
+
+For `pune`:
+
+\[
+P(\text{pune})=
+P(p\mid .)
+P(u\mid p)
+P(n\mid u)
+P(e\mid n)
+P(.\mid e)
+\]
+
+- Higher likelihood indicates that the model assigns greater probability to the observed sequence.
+- Multiplying many small probabilities can cause numerical underflow.
+
+## 12. Log-Likelihood
+
+Taking logarithms converts multiplication into addition.
+
+\[
+\log P(x_1,\ldots,x_T)
+=
+\sum_{t=1}^{T}\log P(x_t\mid x_{t-1})
+\]
+
+Example:
+
+\[
+P(\text{word})=0.2\times0.3\times0.1
+\]
+
+Taking logarithms:
+
+\[
+\log P(\text{word})
+=\log(0.2)+\log(0.3)+\log(0.1)
+\]
+
+**Why use logarithms?**
+
+- Converts products into sums.
+- Makes calculations numerically more convenient.
+- Helps avoid numerical underflow for long sequences.
+
+Since probabilities lie between 0 and 1, their logarithms are zero or negative.
+
+## 13. Negative Log-Likelihood (NLL)
+
+Negative log-likelihood is the negative of log-likelihood.
+
+It is commonly used as a loss function to evaluate probabilistic models.
+
+\[
+NLL=-\sum_{t=1}^{T}\log P(x_t\mid x_{t-1})
+\]
+
+Mean NLL:
+
+\[
+\text{Mean NLL}
+=
+-\frac{1}{T}\sum_{t=1}^{T}
+\log P(x_t\mid x_{t-1})
+\]
+
+**Interpretation:**
+- Lower NLL indicates better predictions.
+- Higher NLL indicates worse predictions.
+- The model is penalised heavily when it assigns very low probability to the correct next character.
+
+Mean NLL is useful for comparing models evaluated on the same examples and with the same tokenisation.
+
+## 14. Neural Network Approach to Bigram Modelling
+
+Instead of explicitly counting transitions, a neural network learns transition scores through optimisation.
+
+A bigram model can be implemented using a single linear layer.
+
+A weight matrix \(W\) stores learnable transition scores:
+
+\[
+W\in\mathbb{R}^{V\times V}
+\]
+
+- Each row corresponds to an input character.
+- Each column corresponds to a possible next character.
+- Each matrix entry represents a learnable transition score.
+
+Total trainable parameters:
+
+\[
+\text{Parameters}=V^2
+\]
+
+Unlike the statistical model, which directly estimates transition probabilities from counts, the neural model learns its scores by minimising prediction error.
+
+## 15. One-Hot Encoding
+
+One-hot encoding represents a categorical variable as a binary vector.
+
+- Vector length equals vocabulary size.
+- Exactly one element is 1.
+- All remaining elements are 0.
+
+Example for vocabulary size \(V=5\):
+
+\[
+\text{Character ID}=2
+\]
+
+\[
+X=[0,0,1,0,0]
+\]
+
+PyTorch:
+
+```python
+# Convert integer character IDs into one-hot vectors.
+xenc = F.one_hot(
+    xs,
+    num_classes=vocab_size
+).float()
+```
+
+One-hot encoding allows categorical character IDs to be processed using matrix multiplication.
+
+## 16. Linear Layer and Logits
+
+A linear layer transforms the input using a weight matrix and optional bias.
+
+\[
+Y=XW+b
+\]
+
+In our implementation, bias is omitted:
+
+\[
+Y=XW
+\]
+
+Tensor dimensions:
+
+- Input: \(B\times V\)
+- Weight matrix: \(V\times V\)
+- Output: \(B\times V\)
+
+Where \(B\) is the number of training examples.
+
+### Important property of one-hot multiplication
+
+Given:
+
+\[
+X=[0,0,1,0]
+\]
+
+Multiplication by \(W\) selects the corresponding row:
+
+\[
+XW=W_3
+\]
+
+Therefore, the linear layer effectively learns one transition-score vector for every input character.
+
+This explains why the neural bigram model has \(V^2\) parameters.
+
+### Logits
+
+- The output of the linear layer consists of raw scores called logits.
+- Logits are not probabilities.
+- They are unnormalised values that can be positive, negative or zero.
+
+## 17. Softmax Function
+
+Softmax converts logits into a probability distribution.
+
+\[
+P_i=\frac{e^{z_i}}{\sum_j e^{z_j}}
+\]
+
+Properties:
+
+- Every output probability lies between 0 and 1.
+- The sum of output probabilities equals 1.
+- Larger logits generally produce larger probabilities.
+
+Softmax is applied across the possible next-character classes.
+
+### Numerical stability
+
+Large logits can cause numerical overflow during exponentiation.
+
+A numerically stable version subtracts the maximum logit:
+
+\[
+P_i=
+\frac{e^{z_i-\max(z)}}
+{\sum_j e^{z_j-\max(z)}}
+\]
+
+The resulting probabilities remain mathematically identical.
+
+PyTorch's cross-entropy implementation internally uses numerically stable operations.
+
+## 18. Cross-Entropy Loss
+
+Cross-entropy measures the difference between the predicted probability distribution and the actual target.
+
+For a single correct target class:
+
+\[
+L=-\log(P_{\text{correct}})
+\]
+
+For \(B\) training examples:
+
+\[
+L=-\frac{1}{B}
+\sum_{i=1}^{B}\log(P_{i,\text{correct}})
+\]
+
+- Higher probability assigned to the correct character produces lower loss.
+- Lower probability assigned to the correct character produces higher loss.
+
+PyTorch:
+
+```python
+# Cross-entropy expects raw logits and integer target IDs.
+loss = F.cross_entropy(logits, targets)
+```
+
+**Important:** Do not apply softmax before `F.cross_entropy()`. PyTorch internally performs the numerically stable log-softmax and cross-entropy computation.
+
+### Connection between cross-entropy and NLL
+
+For a single correct target class:
+
+\[
+CE=-\log(P_{\text{correct}})
+\]
+
+Therefore, categorical cross-entropy is the negative log-likelihood of the correct target.
+
+In this classification setup, they express the same objective.
+
+## 19. Automatic Differentiation and Backpropagation
+
+Backpropagation calculates how the loss changes with respect to each trainable parameter.
+
+- PyTorch automatically constructs a computation graph during the forward pass.
+- Calling `loss.backward()` calculates gradients.
+- Gradients indicate how changing a parameter affects the loss.
+
+\[
+\frac{\partial L}{\partial W}
+\]
+
+The gradients are stored in:
+
+```python
+W.grad
+```
+
+PyTorch implementation:
+
+```python
+# Calculate gradients of loss with respect to W.
+loss.backward()
+
+# Access the calculated gradients.
+print(W.grad)
+```
+
+## 20. Gradient Descent
+
+Gradient descent updates parameters in the direction that reduces the loss.
+
+Parameters are moved opposite to the gradient:
+
+\[
+W_{\text{new}}
+=
+W_{\text{old}}-\eta\nabla_W L
+\]
+
+Where:
+
+- \(W\): weight matrix.
+- \(\eta\): learning rate.
+- \(\nabla_W L\): gradient of loss with respect to weights.
+
+### Learning rate
+
+- Controls the magnitude of each parameter update.
+- Very high learning rates can cause unstable updates or overshooting.
+- Very low learning rates can make training unnecessarily slow.
+
+## 21. Gradient Accumulation in PyTorch
+
+PyTorch accumulates gradients by default.
+
+Calling:
+
+```python
+loss.backward()
+```
+
+adds newly calculated gradients to existing gradients.
+
+Therefore, gradients must normally be reset before the next backward pass.
+
+Standard sequence:
+
+```python
+# Clear gradients from the previous iteration.
+optimizer.zero_grad()
+
+# Calculate new gradients.
+loss.backward()
+
+# Update model parameters.
+optimizer.step()
+```
+
+Forgetting `zero_grad()` can cause unintended accumulation of gradients from previous iterations.
+
+## 22. Neural Network Training Loop
+
+Neural network training repeatedly performs four operations:
+
+1. **Forward pass:** Generate predictions.
+2. **Loss calculation:** Measure prediction error.
+3. **Backpropagation:** Calculate gradients.
+4. **Optimisation:** Update parameters.
+
+General training sequence:
+
+```python
+for epoch in range(epochs):
+
+    # Forward pass.
+    logits = xenc @ W
+
+    # Calculate prediction loss.
+    loss = F.cross_entropy(logits, targets)
+
+    # Reset old gradients.
+    optimizer.zero_grad()
+
+    # Calculate new gradients.
+    loss.backward()
+
+    # Update model parameters.
+    optimizer.step()
+```
+
+- An epoch represents one complete pass over the training examples.
+- Repeated optimisation should generally reduce training loss.
+- Training loss alone does not indicate how well the model performs on unseen data.
+
+## 23. Training and Validation Sets
+
+The dataset is divided into training and validation subsets.
+
+**Training set:**
+- Used to learn model parameters.
+- The model directly optimises its loss on this data.
+
+**Validation set:**
+- Used to evaluate generalisation to unseen examples.
+- Helps identify overfitting and compare model configurations.
+
+Splitting by complete words prevents character transitions from the same word appearing in both sets.
+
+### Overfitting
+
+Overfitting occurs when a model learns training data too closely.
+
+Typical behaviour:
+
+- Training loss continues decreasing.
+- Validation loss stops improving or increases.
+- The model performs well on training examples but poorly on unseen examples.
+
+A lower training loss does not automatically mean a better model.
+
+## 24. Early Stopping
+
+Early stopping prevents unnecessary training once validation performance stops improving.
+
+- Evaluate validation loss periodically.
+- Save model weights whenever validation loss improves.
+- Stop training after a predefined number of epochs without improvement.
+- Restore the weights corresponding to the lowest validation loss.
+
+The number of epochs without improvement is controlled by a parameter called **patience**.
+
+## 25. Statistical vs Neural Bigram Models
+
+| Aspect | Statistical | Neural |
+|---|---|---|
+| Learning mechanism | Transition counting | Gradient-based optimisation |
+| Parameters | Count matrix | Weight matrix |
+| Probability conversion | Row normalisation | Softmax |
+| Loss | NLL | Cross-entropy |
+| Optimisation | Not required | Required |
+| Generation | Sampling | Sampling |
+
+### Mathematical equivalence
+
+For a statistical model:
+
+\[
+P(j\mid i)=\frac{N_{ij}}{\sum_kN_{ik}}
+\]
+
+For a neural model:
+
+\[
+P(j\mid i)=\operatorname{softmax}(W_i)
+\]
+
+Since softmax can represent any strictly positive probability distribution, a sufficiently optimised neural bigram can reproduce the smoothed statistical transition table.
+
+**Important insight:** The neural model is not automatically more powerful here. Both models learn a character-transition distribution. The main difference is how those distributions are estimated.
+
+The neural approach becomes more interesting when introducing learned embeddings and larger contexts.
+
+## 26. MakeLess: Practical Implementation and Results
+
+Our implementation used:
+
+| Dataset property | Value |
+|---|---:|
+| Unique locality names | 246 |
+| Vocabulary size, including `.` | 26 |
+| Training names | 196 |
+| Validation names | 50 |
+| Training transitions | 1,687 |
+| Validation transitions | 472 |
+| Neural trainable parameters | 676 |
+
+### Model comparison
+
+| Model | Training NLL | Validation NLL |
+|---|---:|---:|
+| Statistical Bigram | 2.3756 | **2.5491** |
+| Neural Bigram | **2.2553** | 2.5812 |
+
+**Observations:**
+
+1. Neural model achieved lower training NLL.
+2. Statistical model achieved lower validation NLL.
+3. Neural model fitted the training data better but generalised slightly worse.
+4. Reducing the training duration improved neural validation performance in our experiments.
+5. Both models used the same vocabulary and training/validation split.
+
+The neural model's validation NLL was only 0.0321 higher than the statistical baseline.
+
+### Why generated names look strange
+
+Examples from MakeLess include fragments such as `dulai`, `shapega` and `wadeshamarzani`.
+
+The model learns:
+
+\[
+P(c_{t+1}\mid c_t)
+\]
+
+It does not understand geography, locality meanings or semantic relationships.
+
+It learns character-transition patterns, not actual geographic knowledge.
+
+---
+
+# 27. Important Takeaways
+
+1. Language modelling is fundamentally next-token prediction.
+2. A bigram model uses only the immediately preceding character.
+3. Start and end tokens allow the model to learn sequence boundaries.
+4. A count matrix records observed character transitions.
+5. Row normalisation converts counts into conditional probabilities.
+6. Smoothing prevents zero-probability transitions.
+7. Sampling generates sequences from learned probability distributions.
+8. Log-likelihood converts products into sums.
+9. NLL measures how well a model predicts observed sequences.
+10. One-hot multiplication selects a row of the weight matrix.
+11. Logits are raw scores, while softmax produces probabilities.
+12. Cross-entropy is equivalent to NLL for categorical next-token prediction.
+13. Backpropagation calculates gradients.
+14. Gradient descent updates model parameters to reduce loss.
+15. Validation loss measures generalisation.
+16. Lower training loss does not guarantee better unseen-data performance.
+17. Statistical and neural bigram models can represent equivalent transition distributions.
+
+# 28. Final Revision Checklist
+
+- [ ] Language modelling and next-token prediction
+- [ ] Character-level tokenisation
+- [ ] Dataset inspection and preprocessing
+- [ ] Vocabulary and integer encoding
+- [ ] Start/end special tokens
+- [ ] Bigram and Markov assumption
+- [ ] Bigram count matrix
+- [ ] Conditional probability estimation
+- [ ] Laplace smoothing
+- [ ] Sampling and greedy decoding
+- [ ] Likelihood and log-likelihood
+- [ ] Negative log-likelihood
+- [ ] One-hot encoding
+- [ ] Linear layer and logits
+- [ ] Softmax and numerical stability
+- [ ] Cross-entropy
+- [ ] Automatic differentiation
+- [ ] Backpropagation
+- [ ] Gradient descent and learning rate
+- [ ] Gradient accumulation in PyTorch
+- [ ] Training loop
+- [ ] Training and validation split
+- [ ] Overfitting and early stopping
+- [ ] Statistical/neural model equivalence
+
+**Central takeaway:** A language model learns a probability distribution over possible next tokens. The bigram model demonstrates this using character transitions, while the neural implementation demonstrates how the same distributions can be learned through gradient-based optimisation.
